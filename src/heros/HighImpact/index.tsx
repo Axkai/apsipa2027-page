@@ -15,7 +15,10 @@ export const HighImpactHero: React.FC<Page['hero']> = ({
   cameraRollDuration,
   shadeMedia,
 }) => {
-  const [currentImageIndex, setCurrentImageIndex] = useState(0)
+  const [slideState, setSlideState] = useState({
+    currentIndex: 0,
+    maxMountedIndex: 1,
+  })
 
   // Set up the loop interval for the camera roll
   useEffect(() => {
@@ -23,13 +26,20 @@ export const HighImpactHero: React.FC<Page['hero']> = ({
 
     const interval = setInterval(
       () => {
-        setCurrentImageIndex((prev) => (prev + 1) % cameraRollMedia.length)
+        setSlideState((prev) => {
+          const nextIndex = (prev.currentIndex + 1) % cameraRollMedia.length
+          const upcomingIndex = (nextIndex + 1) % cameraRollMedia.length
+          return {
+            currentIndex: nextIndex,
+            maxMountedIndex: Math.max(prev.maxMountedIndex, nextIndex, upcomingIndex),
+          }
+        })
       },
       (cameraRollDuration || 5) * 1000,
     )
 
     return () => clearInterval(interval)
-  }, [useCameraRoll, cameraRollMedia])
+  }, [useCameraRoll, cameraRollMedia, cameraRollDuration])
 
   return (
     <div className="relative -mt-[4rem] min-h-[80vh]">
@@ -45,7 +55,9 @@ export const HighImpactHero: React.FC<Page['hero']> = ({
       {useCameraRoll && cameraRollMedia && cameraRollMedia.length > 0 && (
         <div className="absolute inset-0 z-0 overflow-hidden">
           {cameraRollMedia.map((img, index) => {
-            const isActive = index === currentImageIndex
+            if (index > slideState.maxMountedIndex) return null
+
+            const isActive = index === slideState.currentIndex
 
             return (
               <Media
