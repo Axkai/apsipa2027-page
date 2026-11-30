@@ -83,14 +83,16 @@ export const plugins: Plugin[] = [
     },
   }),
   vercelBlobStorage({
-        enabled: true,
-        collections: {
-          media: true,
-        },
-        // Token provided by Vercel once Blob storage is added to your Vercel project
-        token: process.env.BLOB_READ_WRITE_TOKEN,
-        clientUploads: true,
-      }),
+    enabled: true,
+    collections: {
+      media: {
+        disablePayloadAccessControl: true,
+      },
+    },
+    // Token provided by Vercel once Blob storage is added to your Vercel project
+    token: process.env.BLOB_READ_WRITE_TOKEN,
+    clientUploads: true,
+  }),
   // searchPlugin({
   //   collections: ['posts'],
   //   beforeSync: beforeSyncWithSearch,
