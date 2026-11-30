@@ -1,5 +1,5 @@
 import type { Media, Page as PayloadPage } from '@/payload-types'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const BASE_URL = 'http://localhost:3000'
 const HOMEPAGE_API_URL = `${BASE_URL}/api/pages?where[slug][equals]=home&depth=1`
@@ -19,6 +19,12 @@ type HeroImageState = {
   src: string
   complete: boolean
   naturalWidth: number
+}
+
+type PageImageState = HeroImageState & {
+  loading: string
+  isVisible: boolean
+  isInViewport: boolean
 }
 
 const parseUrl = (rawUrl: string): URL | null => {
@@ -64,6 +70,102 @@ const getNextImageTargetUrl = (requestUrl: string): string | null => {
 
   const targetUrl = parsed.searchParams.get('url')
   return targetUrl ? getNormalizedImageUrl(targetUrl) : null
+}
+
+/** Returns true when `rawSrc` points to a non-SVG image resource. */
+const isNonSvgImageSrc = (rawSrc: string): boolean => {
+  if (!rawSrc || rawSrc.startsWith('data:')) return false
+
+  const parsed = parseUrl(rawSrc)
+  if (!parsed) return false
+
+  const targetUrl = parsed.pathname === '/_next/image' ? getNextImageTargetUrl(rawSrc) : rawSrc
+  if (!targetUrl) return false
+
+  const pathname = getUrlPathname(targetUrl)
+  return pathname !== null && !pathname.toLowerCase().endsWith('.svg')
+}
+
+const getImageStates = (imagesLocator: Locator): Promise<PageImageState[]> =>
+  imagesLocator.evaluateAll<PageImageState[], HTMLImageElement>((imgs) =>
+    imgs.map((img) => {
+      const rect = img.getBoundingClientRect()
+      const isVisible = img.checkVisibility?.() ?? img.getClientRects().length > 0
+
+      return {
+        alt: img.getAttribute('alt') ?? '',
+        src: img.getAttribute('src') ?? '',
+        loading: img.getAttribute('loading') ?? '',
+        complete: img.complete,
+        naturalWidth: img.naturalWidth,
+        isVisible,
+        isInViewport:
+          rect.width > 0 && rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0,
+      }
+    }),
+  )
+
+const getVisibleNonSvgImages = async (page: Page): Promise<PageImageState[]> =>
+  (await getImageStates(page.locator('img'))).filter(
+    (img) => img.isVisible && isNonSvgImageSrc(img.src),
+  )
+
+/** Asserts that all captured image network requests succeeded and every settled image decoded cleanly. */
+const assertImagesLoadedCleanly = (
+  images: HeroImageState[],
+  responses: CapturedImageResponse[],
+  failedRequests: FailedImageRequest[],
+): void => {
+  expect(failedRequests).toEqual([])
+  expect(responses.filter((response) => response.status !== 200)).toEqual([])
+
+  for (const image of images) {
+    expect(image.complete, `Expected image "${image.alt || image.src}" to finish loading`).toBe(
+      true,
+    )
+    expect(
+      image.naturalWidth,
+      `Expected image "${image.alt || image.src}" to have naturalWidth > 0`,
+    ).toBeGreaterThan(0)
+  }
+}
+
+/** Scrolls progressively down the page so below-the-fold lazy images enter the viewport. */
+const scrollProgressivelyDownPage = async (page: Page): Promise<void> => {
+  await page.evaluate(async () => {
+    const step = Math.max(Math.floor(window.innerHeight * 0.75), 250)
+
+    for (let index = 0; index < 100; index += 1) {
+      const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+      if (window.scrollY >= maxScrollY) break
+
+      window.scrollTo({ top: Math.min(window.scrollY + step, maxScrollY), behavior: 'instant' })
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
+    }
+  })
+}
+
+/** Scrolls any unloaded visible images matching `pendingSrcs` into view so lazy loading fires. */
+const scrollPendingImagesIntoView = async (page: Page, pendingSrcs: string[]): Promise<void> => {
+  if (pendingSrcs.length === 0) return
+
+  await page.evaluate(async (targetSrcs) => {
+    const srcSet = new Set(targetSrcs)
+
+    for (const img of document.querySelectorAll('img')) {
+      const src = img.getAttribute('src') ?? ''
+      const isVisible = img.checkVisibility?.() ?? img.getClientRects().length > 0
+
+      if (!isVisible || img.complete || !srcSet.has(src)) continue
+
+      img.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
+    }
+  }, pendingSrcs)
 }
 
 test.describe('Homepage images', () => {
@@ -120,15 +222,7 @@ test.describe('Homepage images', () => {
       await expect
         .poll(
           async () => {
-            settledHeroImages = await heroImages.evaluateAll<HeroImageState[], HTMLImageElement>(
-              (imgs) =>
-                imgs.map((img) => ({
-                  alt: img.getAttribute('alt') ?? '',
-                  src: img.getAttribute('src') ?? '',
-                  complete: img.complete,
-                  naturalWidth: img.naturalWidth,
-                })),
-            )
+            settledHeroImages = await getImageStates(heroImages)
             return settledHeroImages.length > 0 && settledHeroImages.every((img) => img.complete)
           },
           {
@@ -142,43 +236,12 @@ test.describe('Homepage images', () => {
     const initialImageResponses = [...imageResponses]
     const initialFailedRequests = [...failedImageRequests]
 
-    expect(initialFailedRequests).toEqual([])
-    expect(initialImageResponses.filter((response) => response.status !== 200)).toEqual([])
+    assertImagesLoadedCleanly(settledHeroImages, initialImageResponses, initialFailedRequests)
 
-    for (const heroImage of settledHeroImages) {
-      expect(heroImage.complete).toBe(true)
-      expect(heroImage.naturalWidth).toBeGreaterThan(0)
-    }
-
-    const hasRasterImages = await page
-      .locator('img')
-      .evaluateAll<boolean, HTMLImageElement>((imgs) =>
-        imgs.some((img) => {
-          const src = img.getAttribute('src') ?? ''
-          if (!src || src.startsWith('data:')) return false
-
-          try {
-            const parsed = new URL(src, window.location.origin)
-            let targetPath = parsed.pathname
-            if (parsed.pathname === '/_next/image') {
-              const targetUrl = parsed.searchParams.get('url')
-              if (!targetUrl) return false
-              targetPath = new URL(targetUrl, window.location.origin).pathname
-            }
-
-            if (targetPath.toLowerCase().endsWith('.svg')) return false
-
-            if (img.getAttribute('loading') !== 'lazy') return true
-
-            const rect = img.getBoundingClientRect()
-            return (
-              rect.width > 0 && rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0
-            )
-          } catch {
-            return false
-          }
-        }),
-      )
+    const initialPageImages = await getImageStates(page.locator('img'))
+    const hasRasterImages = initialPageImages.some(
+      (img) => isNonSvgImageSrc(img.src) && (img.loading !== 'lazy' || img.isInViewport),
+    )
 
     if (hasRasterImages) {
       expect(initialImageResponses.length).toBeGreaterThan(0)
@@ -206,6 +269,39 @@ test.describe('Homepage images', () => {
       for (const requestedUrl of requestedHeroSlideUrls) {
         expect(firstTwoHeroSlideUrls.has(requestedUrl)).toBe(true)
       }
+    }
+
+    // Scroll down after initial assertions so below-the-fold lazy images cannot taint initial counts.
+    await scrollProgressivelyDownPage(page)
+
+    let settledPageImages: PageImageState[] = []
+
+    await expect
+      .poll(
+        async () => {
+          settledPageImages = await getVisibleNonSvgImages(page)
+          const pendingSrcs = Array.from(
+            new Set(settledPageImages.filter((img) => !img.complete).map((img) => img.src)),
+          )
+
+          if (pendingSrcs.length === 0) return true
+
+          await scrollPendingImagesIntoView(page, pendingSrcs)
+
+          settledPageImages = await getVisibleNonSvgImages(page)
+          return settledPageImages.every((img) => img.complete)
+        },
+        {
+          timeout: 15_000,
+          message: 'Expected all visible non-SVG homepage images to finish loading after scrolling',
+        },
+      )
+      .toBe(true)
+
+    assertImagesLoadedCleanly(settledPageImages, imageResponses, failedImageRequests)
+
+    if (settledPageImages.some((img) => getUrlPathname(img.src) === '/_next/image')) {
+      expect(imageResponses.length).toBeGreaterThan(0)
     }
   })
 })

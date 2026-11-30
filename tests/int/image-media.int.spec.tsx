@@ -25,6 +25,14 @@ const renderImageMedia = (props: MediaProps) => {
   )
 }
 
+/** Extracts a query parameter from the rendered image `src` URL. */
+const getRequestedImageParam = (img: HTMLElement, param: string): string | null => {
+  const srcAttr = img.getAttribute('src')
+  if (!srcAttr) return null
+
+  return new URL(srcAttr, 'http://localhost:3000').searchParams.get(param)
+}
+
 const createMediaFixture = (overrides: Partial<Media> = {}): Media => ({
   id: 1,
   alt: 'Conference hall',
@@ -59,11 +67,9 @@ describe('ImageMedia', () => {
     renderImageMedia({ resource })
 
     const img = screen.getByRole('img', { name: 'Conference hall' })
-    const srcAttr = img.getAttribute('src')
-    expect(srcAttr).toBeTruthy()
-
-    const requestedUrl = new URL(srcAttr!, 'http://localhost:3000').searchParams.get('url')
-    expect(requestedUrl).toBe('/api/media/file/hero-1920x1080.webp?2026-01-01T00%3A00%3A00.000Z')
+    expect(getRequestedImageParam(img, 'url')).toBe(
+      '/api/media/file/hero-1920x1080.webp?2026-01-01T00%3A00%3A00.000Z',
+    )
     expect(img.getAttribute('width')).toBe('1920')
     expect(img.getAttribute('height')).toBe('1080')
   })
@@ -117,11 +123,9 @@ describe('ImageMedia', () => {
     renderImageMedia({ resource })
 
     const img = screen.getByRole('img', { name: 'Speaker badge' })
-    const srcAttr = img.getAttribute('src')
-    expect(srcAttr).toBeTruthy()
-
-    const requestedUrl = new URL(srcAttr!, 'http://localhost:3000').searchParams.get('url')
-    expect(requestedUrl).toBe('/api/media/file/badge.png?2026-01-01T00%3A00%3A00.000Z')
+    expect(getRequestedImageParam(img, 'url')).toBe(
+      '/api/media/file/badge.png?2026-01-01T00%3A00%3A00.000Z',
+    )
     expect(img.getAttribute('width')).toBe('400')
     expect(img.getAttribute('height')).toBe('300')
   })
@@ -134,11 +138,7 @@ describe('ImageMedia', () => {
     renderImageMedia({ resource: createMediaFixture() })
 
     const img = screen.getByRole('img', { name: 'Conference hall' })
-    const srcAttr = img.getAttribute('src')
-    expect(srcAttr).toBeTruthy()
-
-    const qualityParam = new URL(srcAttr!, 'http://localhost:3000').searchParams.get('q')
-    expect(qualityParam).toBe('80')
+    expect(getRequestedImageParam(img, 'q')).toBe('80')
   })
 
   it('emits valid 100vw default sizes when size prop is omitted', () => {

@@ -15,6 +15,7 @@ vi.mock('next/font/google', () => ({
 
 import { HighImpactHero } from '@/heros/HighImpact'
 import type { Media, Page } from '@/payload-types'
+import nextConfig from '../../next.config'
 
 const createMediaSlide = (slideNumber: number): Media => ({
   id: slideNumber,
@@ -29,7 +30,7 @@ const createMediaSlide = (slideNumber: number): Media => ({
 })
 
 const HeroWithImageConfig = (props: Partial<Page['hero']>) => (
-  <ImageConfigContext.Provider value={{ ...imageConfigDefault, qualities: [75, 80, 100] }}>
+  <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
     <HighImpactHero type="highImpact" {...props} />
   </ImageConfigContext.Provider>
 )
