@@ -115,7 +115,7 @@ function SheetNavItem({
 }
 
 function SheetNavigationGroupBlock({ setSheetOpen }: { setSheetOpen: (open: boolean) => void }) {
-  return ({ groupName, links }: NavigationGroupProps) => {
+  return function SheetNavigationGroup({ groupName, links }: NavigationGroupProps) {
     const [open, setOpen] = useState(false)
 
     return (
